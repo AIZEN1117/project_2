@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Smart Goggles – Advanced AI Edition v2.0</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-webgl"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+  
+  <style>
+    :root {
+      --cyan: #00f3ff;
+      --red: #ff2a2a;
+      --yellow: #ffc400;
+      --bg: #050505;
+      --panel-bg: rgba(10, 20, 30, 0.85);
+    }
+    
+    * { box-sizing: border-box; }
+    
+    body {
+      background: var(--bg);
+      color: white;
+      font-family: 'Courier New', Courier, monospace;
+      margin: 0;
+      overflow-x: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    /* --- Initialization Screen --- */
+    #initOverlay {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at center, #111 0%, #000 100%);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      z-index: 9999;
+    }
+
+    .glitch-text {
+      font-size: 2.5rem;
+      font-weight: bold;
+      color: var(--cyan);
+      text-shadow: 0 0 10px var(--cyan);
+      margin-bottom: 20px;
+      letter-spacing: 2px;
+    }
+
+    .btn-primary {
+      padding: 18px 40px;
+      font-size: 20px;
+      background: transparent;
+      color: var(--cyan);
+      border: 2px solid var(--cyan);
+      border-radius: 4px;
+      cursor: pointer;
+      font-weight: bold;
+      text-transform: uppercase;
+      transition: all 0.3s ease;
+      box-shadow: 0 0 15px rgba(0, 243, 255, 0.2) inset;
+    }
+
+    .btn-primary:hover, .btn-primary:active {
+      background: var(--cyan);
+      color: #000;
+      box-shadow: 0 0 25px var(--cyan);
+    }
+
+    .btn-primary:disabled {
+      border-color: #555;
+      color: #555;
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    /* --- Dashboard & HUD --- */
+    #dashboard {
+      width: 100%;
+      max-width: 600px;
+      padding: 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+
+    .hud-panel {
+      background: var(--panel-bg);
+      border: 1px solid rgba(0, 243, 255, 0.3);
+      border-left: 4px solid var(--cyan);
+      padding: 15px;
+      border-radius: 4px;
+    }
+
+    .stats-grid {
+      display: flex;
+      justify-content: space-between;
+      font-size: 14px;
+      color: #aaa;
+    }
+
+    .stats-grid span strong {
+      color: var(--cyan);
+    }
+
+    #consoleLog {
+      min-height: 60px;
+      font-size: 16px;
+      line-height: 1.4;
+      color: #fff;
+    }
+
+    /* --- Vision Container --- */
+    .vision-wrapper {
+      position: relative;
+      width: 100%;
+      max-width: 600px;
+      border: 2px solid #333;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #000;
+    }
+
+    video, canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      z-index: 10;
+    }
+
+    /* Sci-Fi Scanline Effect */
+    .scanline {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 5px;
+      background: rgba(0, 243, 255, 0.5);
+      box-shadow: 0 0 15px var(--cyan);
+      opacity: 0.5;
+      animation: scan 3s linear infinite;
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    @keyframes scan {
+      0% { top: -10%; }
+      100% { top: 110%; }
+    }
+
+    .controls {
+      display: flex;
+      gap: 10px;
+      justify-content: space-between;
+    }
+
+    .btn-secondary {
+      flex: 1;
+      padding: 12px;
+      background: var(--panel-bg);
+      color: white;
+      border: 1px solid #555;
+      border-radius: 4px;
+      cursor: pointer;
+      font-family: inherit;
+      text-transform: uppercase;
+      font-weight: bold;
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--cyan);
+    }
+  </style>
+</head>
+<body>
+
+  <div id="initOverlay">
+    <div class="glitch-text">SYS.OPTICS_V2</div>
+    <p style="color: #aaa; margin-bottom: 30px; text-align: center; max-width: 300px;">
+      Requires camera, microphone, and location permissions to initialize tactical awareness.
+    </p>
+    <button class="btn-primary" id="initBtn">Boot Sequence</button>
+  </div>
+
+  <div id="dashboard">
+    <div class="hud-panel stats-grid">
+      <span>FPS: <strong id="fpsCount">0</strong></span>
+      <span>BACKEND: <strong id="tfBackend">Loading</strong></span>
+      <span>SYS: <strong id="sysStatus" style="color: var(--yellow);">OFFLINE</strong></span>
+    </div>
+
+    <div class="vision-wrapper">
+      <video id="video" playsinline autoplay muted></video>
+      <canvas id="canvas"></canvas>
+      <div class="scanline" id="scanline" style="display: none;"></div>
+    </div>
+
+    <div class="hud-panel">
+      <div id="consoleLog">Awaiting system boot...</div>
+    </div>
+
+    <div class="controls">
+      <button class="btn-secondary" id="cmdBtn" disabled>🎤 Command Input</button>
+      <button class="btn-secondary" id="pauseBtn" disabled>⏸ Pause Scan</button>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * ADVANCED SMART GOGGLES SYSTEM ARCHITECTURE
+     */
+
+    // --- 1. CONFIGURATION ---
+    const CONFIG = {
+      CONFIDENCE_MIN: 0.50, // AI confidence threshold
+      FPS_THROTTLE: 1000 / 30, // Cap inference at ~30fps to save battery
+      AUDIO_COOLDOWN: 4000, // Ms before repeating the same object warning
+      COLORS: { SAFE: '#00f3ff', WARN: '#ffc400', DANGER: '#ff2a2a' }
+    };
+
+    // --- 2. STATE MANAGEMENT ---
+    const STATE = {
+      isDetecting: false,
+      model: null,
+      lastFrameTime: 0,
+      framesThisSecond: 0,
+      lastFpsUpdate: 0,
+      objectHistory: new Map(), // Tracks when we last spoke about an object
+      userLocation: null
+    };
+
+    // --- 3. DOM ELEMENTS ---
+    const UI = {
+      video: document.getElementById('video'),
+      canvas: document.getElementById('canvas'),
+      ctx: document.getElementById('canvas').getContext('2d'),
+      console: document.getElementById('consoleLog'),
+      fps: document.getElementById('fpsCount'),
+      backend: document.getElementById('tfBackend'),
+      status: document.getElementById('sysStatus'),
+      initBtn: document.getElementById('initBtn'),
+      cmdBtn: document.getElementById('cmdBtn'),
+      pauseBtn: document.getElementById('pauseBtn'),
+      overlay: document.getElementById('initOverlay'),
+      scanline: document.getElementById('scanline')
+    };
+
+    // --- 4. ADVANCED AUDIO ENGINE ---
+    // Manages speech to prevent overlap and handle emergency interruptions
+    class AudioEngine {
+      constructor() {
+        this.synth = window.speechSynthesis;
+        this.voice = null;
+        this.queue = [];
+        this.isSpeaking = false;
+        
+        // Ensure voices load
+        this.synth.onvoiceschanged = () => this.setVoice();
+        this.setVoice();
+      }
+
+      setVoice() {
+        const voices = this.synth.getVoices();
+        this.voice = voices.find(v => v.name.includes('Google US English')) 
+                     || voices.find(v => v.lang === 'en-US') 
+                     || voices[0];
+      }
+
+      speak(text, type = 'info') {
+        UI.console.innerHTML = `[${type.toUpperCase()}] > ${text}`;
+        
+        const priority = type === 'danger';
+
+        if (priority) {
+          this.synth.cancel(); // Nuke current speech
+          this.queue = []; // Clear backlog
+        } else if (this.isSpeaking) {
+          this.queue.push(text);
+          return;
+        }
+
+        this._triggerSpeech(text);
+      }
+
+      _triggerSpeech(text) {
+        if (!text) return;
+        this.isSpeaking = true;
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.voice = this.voice;
+        utterance.rate = 1.15; // Fast, tactical delivery
+        utterance.pitch = 0.95;
+
+        utterance.onend = () => {
+          this.isSpeaking = false;
+          if (this.queue.length > 0) {
+            this._triggerSpeech(this.queue.shift());
+          }
+        };
+
+        this.synth.speak(utterance);
+      }
+    }
+    const audio = new AudioEngine();
+
+    // --- 5. CORE SYSTEM INITIALIZATION ---
+    async function bootSystem() {
+      UI.initBtn.innerText = "INITIALIZING TENSORFLOW...";
+      UI.initBtn.disabled = true;
+
+      try {
+        // Force WebGL backend for heavy-duty GPU acceleration
+        await tf.setBackend('webgl');
+        await tf.ready();
+        UI.backend.innerText = tf.getBackend().toUpperCase();
+
+        // Load Model
+        UI.initBtn.innerText = "LOADING NEURAL NET...";
+        STATE.model = await cocoSsd.load();
+
+        // Get Camera
+        UI.initBtn.innerText = "ACCESSING OPTICS...";
+        const stream = await navigator.mediaDevices.getUserMedia({ 
+          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } 
+        });
+        
+        UI.video.srcObject = stream;
+        
+        UI.video.onloadedmetadata = () => {
+          UI.canvas.width = UI.video.videoWidth;
+          UI.canvas.height = UI.video.videoHeight;
+          
+          UI.overlay.style.display = 'none';
+          UI.cmdBtn.disabled = false;
+          UI.pauseBtn.disabled = false;
+          UI.scanline.style.display = 'block';
+          
+          STATE.isDetecting = true;
+          UI.status.innerText = "ONLINE";
+          UI.status.style.color = CONFIG.COLORS.SAFE;
+          
+          audio.speak("Optics online. Spatial mapping engaged.");
+          
+          // Start background tasks
+          fetchLocation();
+          requestAnimationFrame(visionLoop);
+        };
+      } catch (err) {
+        console.error(err);
+        UI.initBtn.innerText = "SYSTEM FAILURE. RETRY.";
+        UI.initBtn.disabled = false;
+        alert("Boot sequence failed. Ensure HTTPS and permissions are granted.");
+      }
+    }
+
+    // --- 6. SPATIAL AWARENESS & RENDER LOOP ---
+    async function visionLoop(timestamp) {
+      if (!STATE.isDetecting) return;
+
+      // Throttle FPS to save battery
+      if (timestamp - STATE.lastFrameTime < CONFIG.FPS_THROTTLE) {
+        requestAnimationFrame(visionLoop);
+        return;
+      }
+      STATE.lastFrameTime = timestamp;
+      calculateFPS(timestamp);
+
+      if (UI.video.readyState === UI.video.HAVE_ENOUGH_DATA) {
+        const predictions = await STATE.model.detect(UI.video);
+        processThreats(predictions);
+      }
+
+      requestAnimationFrame(visionLoop);
+    }
+
+    function processThreats(predictions) {
+      UI.ctx.clearRect(0, 0, UI.canvas.width, UI.canvas.height);
+      
+      const validTargets = predictions.filter(p => p.score > CONFIG.CONFIDENCE_MIN);
+      let highestThreat = null;
+
+      validTargets.forEach(target => {
+        const [x, y, width, height] = target.bbox;
+        const centerX = x + (width / 2);
+        
+        // Calculate zones (Left, Center, Right)
+        const third = UI.canvas.width / 3;
+        let zone = "center";
+        if (centerX < third) zone = "left";
+        else if (centerX > third * 2) zone = "right";
+
+        // Depth/Proximity calculation based on screen fill percentage
+        const fillRatio = (width * height) / (UI.canvas.width * UI.canvas.height);
+        
+        let threatLevel = 'safe'; // safe, warn, danger
+        let distance = "distant";
+
+        if (fillRatio > 0.40) {
+          threatLevel = 'danger';
+          distance = "imminent";
+        } else if (fillRatio > 0.15) {
+          threatLevel = 'warn';
+          distance = "close";
+        } else if (fillRatio > 0.05) {
+          distance = "nearby";
+        }
+
+        // Keep track of the most dangerous object for audio priority
+        if (!highestThreat || fillRatio > highestThreat.fillRatio) {
+          highestThreat = { class: target.class, zone, distance, threatLevel, fillRatio };
+        }
+
+        drawHUDBox(x, y, width, height, target.class, threatLevel, Math.round(target.score * 100));
+      });
+
+      handleAudioAlerts(highestThreat);
+    }
+
+    function drawHUDBox(x, y, w, h, label, threatLevel, confidence) {
+      let color = CONFIG.COLORS.SAFE;
+      if (threatLevel === 'warn') color = CONFIG.COLORS.WARN;
+      if (threatLevel === 'danger') color = CONFIG.COLORS.DANGER;
+
+      UI.ctx.strokeStyle = color;
+      UI.ctx.lineWidth = 2;
+      
+      // Draw Corner brackets instead of full box for sci-fi feel
+      const cl = 20; // corner length
+      UI.ctx.beginPath();
+      // Top Left
+      UI.ctx.moveTo(x, y + cl); UI.ctx.lineTo(x, y); UI.ctx.lineTo(x + cl, y);
+      // Top Right
+      UI.ctx.moveTo(x + w - cl, y); UI.ctx.lineTo(x + w, y); UI.ctx.lineTo(x + w, y + cl);
+      // Bottom Right
+      UI.ctx.moveTo(x + w, y + h - cl); UI.ctx.lineTo(x + w, y + h); UI.ctx.lineTo(x + w - cl, y + h);
+      // Bottom Left
+      UI.ctx.moveTo(x + cl, y + h); UI.ctx.lineTo(x, y + h); UI.ctx.lineTo(x, y + h - cl);
+      UI.ctx.stroke();
+
+      // Draw Label Background
+      UI.ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      UI.ctx.fillRect(x, y - 25, UI.ctx.measureText(label).width + 50, 20);
+
+      // Draw Text
+      UI.ctx.fillStyle = color;
+      UI.ctx.font = "14px Courier New";
+      UI.ctx.fillText(`[${label.toUpperCase()}] ${confidence}%`, x + 5, y - 10);
+      
+      // Target Reticle for Danger
+      if (threatLevel === 'danger') {
+        UI.ctx.beginPath();
+        UI.ctx.arc(x + w/2, y + h/2, 10, 0, 2 * Math.PI);
+        UI.ctx.stroke();
+      }
+    }
+
+    function handleAudioAlerts(threat) {
+      if (!threat) return;
+
+      const now = Date.now();
+      const threatKey = `${threat.class}_${threat.zone}_${threat.distance}`;
+      const lastSpoken = STATE.objectHistory.get(threat.class) || 0;
+
+      // Imminent collision interrupts everything
+      if (threat.threatLevel === 'danger' && (now - lastSpoken > 2000)) {
+        audio.speak(`WARNING! ${threat.class} ${threat.distance} ${threat.zone}!`, 'danger');
+        STATE.objectHistory.set(threat.class, now);
+      } 
+      // Standard logging
+      else if ((now - lastSpoken > CONFIG.AUDIO_COOLDOWN) && threat.threatLevel !== 'safe') {
+        audio.speak(`${threat.class} detected ${threat.distance} ${threat.zone}.`, 'info');
+        STATE.objectHistory.set(threat.class, now);
+      }
+    }
+
+    // --- 7. UTILITIES & SENSORS ---
+    function calculateFPS(timestamp) {
+      STATE.framesThisSecond++;
+      if (timestamp - STATE.lastFpsUpdate >= 1000) {
+        UI.fps.innerText = STATE.framesThisSecond;
+        STATE.framesThisSecond = 0;
+        STATE.lastFpsUpdate = timestamp;
+      }
+    }
+
+    function fetchLocation() {
+      if ("geolocation" in navigator) {
+        navigator.geolocation.getCurrentPosition(
+          pos => STATE.userLocation = pos.coords,
+          err => console.warn("GPS Denied")
+        );
+      }
+    }
+
+    // --- 8. VOICE COMMAND INTERFACE ---
+    function listenForCommand() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) return audio.speak("Voice interface not supported in this environment.", 'warn');
+      
+      const recognition = new SpeechRecognition();
+      
+      // Temporarily halt AI speech to listen
+      const wasDetecting = STATE.isDetecting;
+      STATE.isDetecting = false;
+      audio.speak("Awaiting command.", 'info');
+
+      recognition.onstart = () => {
+        UI.cmdBtn.innerText = "LISTENING...";
+        UI.cmdBtn.style.color = CONFIG.COLORS.WARN;
+      };
+
+      recognition.onresult = (event) => {
+        const cmd = event.results[0][0].transcript.toLowerCase();
+        UI.console.innerHTML = `[USER] > ${cmd}`;
+        
+        if (cmd.includes('location') || cmd.includes('where am i')) {
+          if (STATE.userLocation) {
+            audio.speak(`GPS coordinates acquired. Latitude ${STATE.userLocation.latitude.toFixed(2)}, Longitude ${STATE.userLocation.longitude.toFixed(2)}.`);
+          } else {
+            audio.speak("GPS signal unavailable.");
+          }
+        } else if (cmd.includes('report')) {
+          audio.speak(`System nominal. Running at ${UI.fps.innerText} frames per second via ${tf.getBackend()} backend.`);
+        } else {
+          audio.speak("Command unrecognized.");
+        }
+      };
+
+      recognition.onend = () => {
+        UI.cmdBtn.innerText = "🎤 Command Input";
+        UI.cmdBtn.style.color = "white";
+        if (wasDetecting) STATE.isDetecting = true;
+      };
+
+      recognition.start();
+    }
+
+    // --- 9. EVENT LISTENERS ---
+    UI.initBtn.addEventListener('click', bootSystem);
+    UI.cmdBtn.addEventListener('click', listenForCommand);
+    
+    UI.pauseBtn.addEventListener('click', () => {
+      STATE.isDetecting = !STATE.isDetecting;
+      UI.pauseBtn.innerText = STATE.isDetecting ? "⏸ Pause Scan" : "▶ Resume Scan";
+      UI.scanline.style.display = STATE.isDetecting ? "block" : "none";
+      UI.status.innerText = STATE.isDetecting ? "ONLINE" : "STANDBY";
+      UI.status.style.color = STATE.isDetecting ? CONFIG.COLORS.SAFE : CONFIG.COLORS.WARN;
+      audio.speak(STATE.isDetecting ? "Scanning resumed." : "Scanning paused.", 'info');
+      
+      if (STATE.isDetecting) requestAnimationFrame(visionLoop);
+    });
+
+  </script>
+</body>
+</html>
